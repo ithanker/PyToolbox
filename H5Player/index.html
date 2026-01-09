@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-cn">
+<head>
+    <meta charset="UTF-8">
+    <title>正在直播</title>
+    <meta name="referrer" content="never">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="renderer" content="webkit">
+    <meta name="viewport" content="width=device-width,initial-scale=1.0,minimum-scale=1.0 ,maximum-scale=1.0, user-scalable=no">
+    <meta name="x5-fullscreen" content="true">
+    <meta name="x5-page-mode" content="app">
+    <meta name="full-screen" content="yes">
+    <meta name="browsermode" content="application">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="stylesheet" href="https://g.alicdn.com/de/prismplayer/2.16.0/skins/default/aliplayer-min.css" />
+    <script type="text/javascript" charset="utf-8" src="https://g.alicdn.com/de/prismplayer/2.16.0/aliplayer-min.js"></script>
+    <style>
+    :root {
+        --plyr-color-main: #00b2ff;
+    }
+    body, html {
+        width: 100%;
+        height: 100%;
+        padding: 0;
+        margin: 0;
+        overflow-x: hidden;
+        overflow-y: hidden;
+        background-color: black;
+        font-family: 'Microsoft YaHei', sans-serif;
+    }
+    #dplayer {
+        width: 100%;
+        height: 100%;
+    }
+    .plyr--video {
+        height: 100%;
+    }
+    .prism-player {
+        background-color:#000;
+        position:inherit
+    }
+    #status-bar {
+        position: fixed;
+        bottom: 10px;
+        left: 10px;
+        padding: 8px 15px;
+        background: rgba(0,0,0,0.7);
+        color: #fff;
+        border-radius: 16px;
+        font-size: 13px;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+		display: none;
+    }
+    .status-indicator {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 8px;
+    }
+    .status-connected {
+        background: #4CAF50;
+        box-shadow: 0 0 8px #4CAF50;
+    }
+    .status-reconnecting {
+        background: #FFC107;
+        box-shadow: 0 0 8px #FFC107;
+    }
+    .status-error {
+        background: #F44336;
+        box-shadow: 0 0 8px #F44336;
+    }
+    #reconnect-btn {
+        background: #00b2ff;
+        color: white;
+        border: none;
+        padding: 5px 10px;
+        border-radius: 4px;
+        margin-left: 10px;
+        cursor: pointer;
+        font-size: 12px;
+    }
+    #reconnect-btn:hover {
+        background: #0095d9;
+    }
+    </style>
+</head>
+<body>
+    <div class="prism-player" id="dplayer"></div>
+    <div id="status-bar">
+        <div class="status-indicator status-connected" id="status-indicator"></div>
+        <span id="status-text">直播连接正常</span>
+        <button id="reconnect-btn" style="display:none">立即重连</button>
+    </div>
+
+    <script>
+    // 获取URL参数
+    function getUrlParam(name) {
+        var reg = new RegExp("(^|&)" + name + "=([^&]*)(&|$)");
+        var r = window.location.search.substr(1).match(reg);
+        if (r != null) return decodeURIComponent(r[2]);
+        return null;
+    }
+    
+    // 全局变量
+    var player = null;
+    var urltext = 'http://192.168.0.86:10086/hls/Live4/playlist.m3u8';
+	// var urltext = getUrlParam('url');
+    var reconnectAttempts = 0;
+    var maxReconnectAttempts = 10;
+    var reconnectDelay = 1000; // 初始重连延迟1秒
+    var maxReconnectDelay = 30000; // 最大重连延迟30秒
+    var statusBar = document.getElementById('status-bar');
+    var statusText = document.getElementById('status-text');
+    var statusIndicator = document.getElementById('status-indicator');
+    var reconnectBtn = document.getElementById('reconnect-btn');
+    
+    // 创建播放器
+    function createPlayer() {
+        if (player) {
+            player.dispose();
+            player = null;
+        }
+        
+        try {
+            player = new Aliplayer({
+                "id": "dplayer",
+                "source": urltext,
+                "width": "100%",
+                "height": "100%",
+                "autoplay": true,
+                "isLive": true,
+                "rePlay": false,
+                "playsinline": true,
+                "preload": true,
+                "controlBarVisibility": "click",
+                "showBarTime": 5,
+                "useH5Prism": true
+            }, function (player) {
+                console.log("播放器创建成功");
+                updateStatus('connected', '直播连接正常');
+                reconnectAttempts = 0;
+                reconnectDelay = 1000;
+                
+                // 监听播放器事件
+                player.on('error', function(e) {
+                    console.error('播放器错误:', e);
+                    handlePlayerError();
+                });
+                
+                player.on('ended', function() {
+                    console.warn('直播流结束，尝试重新连接');
+                    handlePlayerError();
+                });
+                
+                player.on('waiting', function() {
+                    console.log('播放器等待数据...');
+                    updateStatus('reconnecting', '正在缓冲...');
+                });
+                
+                player.on('playing', function() {
+                    console.log('播放器开始播放');
+                    updateStatus('connected', '直播连接正常');
+                });
+            });
+        } catch (e) {
+            console.error('创建播放器失败:', e);
+            handlePlayerError();
+        }
+    }
+    
+    // 处理播放器错误
+    function handlePlayerError() {
+        if (reconnectAttempts >= maxReconnectAttempts) {
+            updateStatus('error', '连接失败，请检查网络');
+            return;
+        }
+        
+        reconnectAttempts++;
+        updateStatus('reconnecting', `正在重新连接 (${reconnectAttempts}/${maxReconnectAttempts})`);
+        
+        // 指数退避算法
+        var delay = Math.min(reconnectDelay * Math.pow(2, reconnectAttempts), maxReconnectDelay);
+        
+        setTimeout(function() {
+            console.log(`尝试重新连接 #${reconnectAttempts}, 延迟 ${delay}ms`);
+            createPlayer();
+        }, delay);
+    }
+    
+    // 更新状态显示
+    function updateStatus(status, message) {
+        statusText.textContent = message;
+        
+        // 移除所有状态类
+        statusIndicator.classList.remove('status-connected');
+        statusIndicator.classList.remove('status-reconnecting');
+        statusIndicator.classList.remove('status-error');
+        
+        // 添加当前状态类
+        if (status === 'connected') {
+            statusIndicator.classList.add('status-connected');
+            reconnectBtn.style.display = 'none';
+        } else if (status === 'reconnecting') {
+            statusIndicator.classList.add('status-reconnecting');
+            reconnectBtn.style.display = 'inline-block';
+        } else if (status === 'error') {
+            statusIndicator.classList.add('status-error');
+            reconnectBtn.style.display = 'inline-block';
+        }
+    }
+    
+    // 手动重连
+    reconnectBtn.addEventListener('click', function() {
+        if (reconnectAttempts >= maxReconnectAttempts) {
+            reconnectAttempts = 0;
+        }
+        createPlayer();
+    });
+    
+    // 网络状态检测
+    function setupNetworkMonitoring() {
+        window.addEventListener('online', function() {
+            console.log('网络已恢复');
+            if (reconnectAttempts > 0) {
+                createPlayer();
+            }
+        });
+        
+        window.addEventListener('offline', function() {
+            console.log('网络连接断开');
+            updateStatus('reconnecting', '网络连接断开');
+        });
+    }
+    
+    // 初始化
+    if (!urltext) {
+        statusText.textContent = '缺少直播URL参数';
+        statusIndicator.classList.add('status-error');
+    } else {
+        createPlayer();
+        setupNetworkMonitoring();
+    }
+    </script>
+</body>
+</html>
